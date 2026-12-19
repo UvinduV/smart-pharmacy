@@ -15,11 +15,6 @@ import (
 
 var ErrDrugNameTaken = errors.New("a drug with this name already exists")
 
-const (
-	defaultLimit = 20
-	maxLimit     = 100
-)
-
 type DrugService struct {
 	drugs *repository.DrugRepository
 }
@@ -112,15 +107,7 @@ func (s *DrugService) List(ctx context.Context, in ListDrugsInput) (*DrugPage, e
 	if len(in.Query) > 100 {
 		return nil, &ValidationError{"search text is too long (max 100 characters)"}
 	}
-	if in.Page < 1 {
-		in.Page = 1
-	}
-	if in.Limit < 1 {
-		in.Limit = defaultLimit
-	}
-	if in.Limit > maxLimit {
-		in.Limit = maxLimit
-	}
+	in.Page, in.Limit = normalizePaging(in.Page, in.Limit)
 	drugs, total, err := s.drugs.List(ctx,
 		repository.DrugFilter{Query: strings.TrimSpace(in.Query), Category: strings.TrimSpace(in.Category), Active: in.Active},
 		int64(in.Page-1)*int64(in.Limit), int64(in.Limit))

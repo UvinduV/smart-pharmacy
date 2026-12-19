@@ -44,6 +44,7 @@ func main() {
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret, cfg.JWTTTL)
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(service.NewUserService(userRepo))
+	supplierHandler := handler.NewSupplierHandler(service.NewSupplierService(repository.NewSupplierRepository(db)))
 	drugHandler := handler.NewDrugHandler(service.NewDrugService(repository.NewDrugRepository(db)))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
@@ -60,13 +61,20 @@ func main() {
 	users.PATCH("/:id/status", userHandler.SetStatus)
 
 	// Drugs: every role can view, admin and pharmacist can change.
-	editDrugs := middleware.RequireRole(models.RoleAdmin, models.RolePharmacist)
+	adminOrPharmacist := middleware.RequireRole(models.RoleAdmin, models.RolePharmacist)
 	drugs := r.Group("/drugs", middleware.Authenticate(authService))
 	drugs.GET("", drugHandler.List)
 	drugs.GET("/:id", drugHandler.Get)
-	drugs.POST("", editDrugs, drugHandler.Create)
-	drugs.PUT("/:id", editDrugs, drugHandler.Update)
-	drugs.PATCH("/:id/status", editDrugs, drugHandler.SetStatus)
+	drugs.POST("", adminOrPharmacist, drugHandler.Create)
+	drugs.PUT("/:id", adminOrPharmacist, drugHandler.Update)
+	drugs.PATCH("/:id/status", adminOrPharmacist, drugHandler.SetStatus)
+
+	// Suppliers: admin and pharmacist only.
+	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)
+	suppliers.POST("", supplierHandler.Create)
+	suppliers.GET("", supplierHandler.List)
+	suppliers.GET("/:id", supplierHandler.Get)
+	suppliers.PUT("/:id", supplierHandler.Update)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
