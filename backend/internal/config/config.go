@@ -13,6 +13,7 @@ type Config struct {
 	MongoDB      string
 	JWTSecret    string
 	AIServiceURL string
+	FrontendURL  string // allowed CORS origin
 }
 
 // Load reads backend/.env (if present) and then the process environment.
@@ -25,6 +26,7 @@ func Load() (*Config, error) {
 		MongoDB:      get("MONGO_DB", "pharmacy"),
 		JWTSecret:    os.Getenv("JWT_SECRET"),
 		AIServiceURL: os.Getenv("AI_SERVICE_URL"), // unused until AI integration
+		FrontendURL:  get("FRONTEND_URL", "http://localhost:3000"),
 	}
 
 	if cfg.MongoURI == "" {

@@ -9,6 +9,7 @@ import (
 	"pharmacy/internal/config"
 	"pharmacy/internal/database"
 	"pharmacy/internal/handler"
+	"pharmacy/internal/middleware"
 )
 
 func main() {
@@ -26,11 +27,14 @@ func main() {
 
 	// GIN_MODE comes from .env; Gin reads it from the environment.
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(gin.Logger(), handler.Recovery(), middleware.CORS(cfg.FrontendURL))
 
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Fatalf("trusted proxies: %v", err)
 	}
+	r.NoRoute(handler.NoRoute)
+	r.NoMethod(handler.NoMethod)
+	r.HandleMethodNotAllowed = true
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
 
