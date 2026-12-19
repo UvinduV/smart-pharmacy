@@ -8,7 +8,7 @@ services:
     volumes:
       - mongo_data:/data/db
     healthcheck:
-      # Initiates the single-node replica set on first run, then reports healthy once it is primary.
+      # Initiates the single-node replica set on first run, then reports healthy once ,it is primary.
       test: >
         mongosh --quiet --eval "
         try { rs.status().ok } catch (e) {
