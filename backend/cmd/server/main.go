@@ -10,6 +10,8 @@ import (
 	"pharmacy/internal/database"
 	"pharmacy/internal/handler"
 	"pharmacy/internal/middleware"
+	"pharmacy/internal/repository"
+	"pharmacy/internal/service"
 )
 
 func main() {
@@ -36,7 +38,15 @@ func main() {
 	r.NoMethod(handler.NoMethod)
 	r.HandleMethodNotAllowed = true
 
+	db := client.Database(cfg.MongoDB)
+	userRepo := repository.NewUserRepository(db)
+	authService := service.NewAuthService(userRepo, cfg.JWTSecret, cfg.JWTTTL)
+	authHandler := handler.NewAuthHandler(authService)
+
 	r.GET("/health", handler.NewHealthHandler(client).Check)
+
+	r.POST("/auth/login", authHandler.Login)
+	r.GET("/auth/me", middleware.Authenticate(authService), authHandler.Me)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
