@@ -45,7 +45,9 @@ func main() {
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(service.NewUserService(userRepo))
 	supplierHandler := handler.NewSupplierHandler(service.NewSupplierService(repository.NewSupplierRepository(db)))
-	drugHandler := handler.NewDrugHandler(service.NewDrugService(repository.NewDrugRepository(db)))
+	drugRepo := repository.NewDrugRepository(db)
+	drugHandler := handler.NewDrugHandler(service.NewDrugService(drugRepo))
+	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
 
@@ -68,6 +70,12 @@ func main() {
 	drugs.POST("", adminOrPharmacist, drugHandler.Create)
 	drugs.PUT("/:id", adminOrPharmacist, drugHandler.Update)
 	drugs.PATCH("/:id/status", adminOrPharmacist, drugHandler.SetStatus)
+	drugs.GET("/:id/batches", batchHandler.ListByDrug)
+
+	// Batches: every role can view, admin and pharmacist can add.
+	batches := r.Group("/batches", middleware.Authenticate(authService))
+	batches.GET("/:id", batchHandler.Get)
+	batches.POST("", adminOrPharmacist, batchHandler.Create)
 
 	// Suppliers: admin and pharmacist only.
 	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)

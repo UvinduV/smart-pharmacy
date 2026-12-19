@@ -76,6 +76,7 @@ func createIndexes(ctx context.Context, db *mongo.Database) error {
 	specs := []spec{
 		{models.ColUsers, mongo.IndexModel{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{models.ColBatches, mongo.IndexModel{Keys: bson.D{{Key: "drug_id", Value: 1}, {Key: "expiry_date", Value: 1}}}},
+		{models.ColBatches, mongo.IndexModel{Keys: bson.D{{Key: "drug_id", Value: 1}, {Key: "batch_no", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		{models.ColDrugs, mongo.IndexModel{Keys: bson.D{{Key: "name", Value: "text"}, {Key: "generic_name", Value: "text"}}}},
 		{models.ColSales, mongo.IndexModel{Keys: bson.D{{Key: "created_at", Value: -1}}}},
 		{models.ColSales, mongo.IndexModel{Keys: bson.D{{Key: "invoice_no", Value: 1}}, Options: options.Index().SetUnique(true)}},
