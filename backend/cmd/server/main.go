@@ -44,6 +44,7 @@ func main() {
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret, cfg.JWTTTL)
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(service.NewUserService(userRepo))
+	drugHandler := handler.NewDrugHandler(service.NewDrugService(repository.NewDrugRepository(db)))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
 
@@ -57,6 +58,15 @@ func main() {
 	users.GET("/:id", userHandler.Get)
 	users.PUT("/:id", userHandler.Update)
 	users.PATCH("/:id/status", userHandler.SetStatus)
+
+	// Drugs: every role can view, admin and pharmacist can change.
+	editDrugs := middleware.RequireRole(models.RoleAdmin, models.RolePharmacist)
+	drugs := r.Group("/drugs", middleware.Authenticate(authService))
+	drugs.GET("", drugHandler.List)
+	drugs.GET("/:id", drugHandler.Get)
+	drugs.POST("", editDrugs, drugHandler.Create)
+	drugs.PUT("/:id", editDrugs, drugHandler.Update)
+	drugs.PATCH("/:id/status", editDrugs, drugHandler.SetStatus)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
