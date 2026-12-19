@@ -10,6 +10,7 @@ import (
 	"pharmacy/internal/database"
 	"pharmacy/internal/handler"
 	"pharmacy/internal/middleware"
+	"pharmacy/internal/models"
 	"pharmacy/internal/repository"
 	"pharmacy/internal/service"
 )
@@ -42,11 +43,20 @@ func main() {
 	userRepo := repository.NewUserRepository(db)
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret, cfg.JWTTTL)
 	authHandler := handler.NewAuthHandler(authService)
+	userHandler := handler.NewUserHandler(service.NewUserService(userRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
 
 	r.POST("/auth/login", authHandler.Login)
 	r.GET("/auth/me", middleware.Authenticate(authService), authHandler.Me)
+
+	// Users: admin only.
+	users := r.Group("/users", middleware.Authenticate(authService), middleware.RequireRole(models.RoleAdmin))
+	users.POST("", userHandler.Create)
+	users.GET("", userHandler.List)
+	users.GET("/:id", userHandler.Get)
+	users.PUT("/:id", userHandler.Update)
+	users.PATCH("/:id/status", userHandler.SetStatus)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
