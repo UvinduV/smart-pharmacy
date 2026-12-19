@@ -1,0 +1,26 @@
+# Secrets
+.env
+.env.local
+.env.*.local
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+
+# Go
+*.exe
+*.test
+*.out
+backend/bin/
+
+# Python (AI service, later)
+__pycache__/
+*.pyc
+.venv/
+venv/
+ai-service/data/raw/
+
+# OS / editor
+.DS_Store
+.idea/
