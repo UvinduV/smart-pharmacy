@@ -45,6 +45,23 @@ func (r *DrugRepository) FindByID(ctx context.Context, id bson.ObjectID) (*model
 	return &d, nil
 }
 
+// FindByIDs loads several drugs in one query and returns them keyed by id. Unknown ids are simply missing.
+func (r *DrugRepository) FindByIDs(ctx context.Context, ids []bson.ObjectID) (map[bson.ObjectID]models.Drug, error) {
+	cur, err := r.col.Find(ctx, bson.M{"_id": bson.M{"$in": ids}})
+	if err != nil {
+		return nil, err
+	}
+	var list []models.Drug
+	if err := cur.All(ctx, &list); err != nil {
+		return nil, err
+	}
+	out := make(map[bson.ObjectID]models.Drug, len(list))
+	for _, d := range list {
+		out[d.ID] = d
+	}
+	return out, nil
+}
+
 // List returns one page of drugs (sorted by name) and the total number that match.
 func (r *DrugRepository) List(ctx context.Context, f DrugFilter, skip, limit int64) ([]models.Drug, int64, error) {
 	filter := bson.M{}

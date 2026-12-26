@@ -44,9 +44,13 @@ func main() {
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret, cfg.JWTTTL)
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(service.NewUserService(userRepo))
-	supplierHandler := handler.NewSupplierHandler(service.NewSupplierService(repository.NewSupplierRepository(db)))
+	supplierRepo := repository.NewSupplierRepository(db)
+	supplierHandler := handler.NewSupplierHandler(service.NewSupplierService(supplierRepo))
 	drugRepo := repository.NewDrugRepository(db)
+	orderHandler := handler.NewPurchaseOrderHandler(service.NewPurchaseOrderService(
+		repository.NewPurchaseOrderRepository(db), supplierRepo, drugRepo))
 	drugHandler := handler.NewDrugHandler(service.NewDrugService(drugRepo))
+	stockHandler := handler.NewStockHandler(service.NewStockService(repository.NewStockRepository(db)))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
@@ -77,12 +81,23 @@ func main() {
 	batches.GET("/:id", batchHandler.Get)
 	batches.POST("", adminOrPharmacist, batchHandler.Create)
 
+	// Stock: every role can see stock levels (the POS needs them); the low-stock list is for admin and pharmacist.
+	stock := r.Group("/stock", middleware.Authenticate(authService))
+	stock.GET("", stockHandler.List)
+	stock.GET("/low", adminOrPharmacist, stockHandler.Low)
+
 	// Suppliers: admin and pharmacist only.
 	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)
 	suppliers.POST("", supplierHandler.Create)
 	suppliers.GET("", supplierHandler.List)
 	suppliers.GET("/:id", supplierHandler.Get)
 	suppliers.PUT("/:id", supplierHandler.Update)
+
+	// Purchase orders: admin and pharmacist only.
+	orders := r.Group("/purchase-orders", middleware.Authenticate(authService), adminOrPharmacist)
+	orders.POST("", orderHandler.Create)
+	orders.GET("", orderHandler.List)
+	orders.GET("/:id", orderHandler.Get)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {

@@ -47,13 +47,15 @@ const (
 	POReceived POStatus = "received"
 )
 
+// POItem is one line of a purchase order. batch_no and expiry_date are usually
+// known only when the goods arrive, so they are optional here and can be given when receiving.
 type POItem struct {
 	DrugID     bson.ObjectID `bson:"drug_id" json:"drug_id"`
 	Quantity   int           `bson:"quantity" json:"quantity"`
-	CostPrice  int64         `bson:"cost_price" json:"cost_price"`
-	SellPrice  int64         `bson:"sell_price" json:"sell_price"`
-	BatchNo    string        `bson:"batch_no" json:"batch_no"`
-	ExpiryDate time.Time     `bson:"expiry_date" json:"expiry_date"`
+	CostPrice  int64         `bson:"cost_price" json:"cost_price"` // cents per unit
+	SellPrice  int64         `bson:"sell_price" json:"sell_price"` // cents per unit, used for the new batch
+	BatchNo    string        `bson:"batch_no,omitempty" json:"batch_no,omitempty"`
+	ExpiryDate *time.Time    `bson:"expiry_date,omitempty" json:"expiry_date,omitempty"`
 }
 
 type PurchaseOrder struct {
@@ -61,7 +63,40 @@ type PurchaseOrder struct {
 	SupplierID bson.ObjectID `bson:"supplier_id" json:"supplier_id"`
 	Status     POStatus      `bson:"status" json:"status"`
 	Items      []POItem      `bson:"items" json:"items"`
+	TotalCost  int64         `bson:"total_cost" json:"total_cost"` // sum of quantity x cost_price, in cents
 	CreatedBy  bson.ObjectID `bson:"created_by" json:"created_by"`
 	CreatedAt  time.Time     `bson:"created_at" json:"created_at"`
 	ReceivedAt *time.Time    `bson:"received_at,omitempty" json:"received_at,omitempty"`
+}
+
+// POItemView is a purchase order line with the drug name filled in, for display.
+type POItemView struct {
+	POItem
+	DrugName string `json:"drug_name"`
+}
+
+// PurchaseOrderView is one purchase order with names filled in.
+type PurchaseOrderView struct {
+	ID           bson.ObjectID `json:"id"`
+	SupplierID   bson.ObjectID `json:"supplier_id"`
+	SupplierName string        `json:"supplier_name"`
+	Status       POStatus      `json:"status"`
+	Items        []POItemView  `json:"items"`
+	TotalCost    int64         `json:"total_cost"`
+	CreatedBy    bson.ObjectID `json:"created_by"`
+	CreatedAt    time.Time     `bson:"created_at" json:"created_at"`
+	ReceivedAt   *time.Time    `json:"received_at,omitempty"`
+}
+
+// PurchaseOrderSummary is one row of the order list (no items).
+type PurchaseOrderSummary struct {
+	ID           bson.ObjectID `bson:"_id" json:"id"`
+	SupplierID   bson.ObjectID `bson:"supplier_id" json:"supplier_id"`
+	SupplierName string        `bson:"supplier_name" json:"supplier_name"`
+	Status       POStatus      `bson:"status" json:"status"`
+	ItemCount    int           `bson:"item_count" json:"item_count"`
+	TotalCost    int64         `bson:"total_cost" json:"total_cost"`
+	CreatedBy    bson.ObjectID `bson:"created_by" json:"created_by"`
+	CreatedAt    time.Time     `bson:"created_at" json:"created_at"`
+	ReceivedAt   *time.Time    `bson:"received_at" json:"received_at,omitempty"`
 }

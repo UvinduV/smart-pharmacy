@@ -163,6 +163,10 @@ var drugList = []drugSeed{
 	{"Salbutamol Inhaler", "Respiratory", "inhaler", 20, 45000, 62000},
 }
 
+// mainQuantity overrides the default 500 units of a drug's main batch, so some drugs are really low on stock.
+// Warfarin: 30 + the 15 in its WAR-LOW batch = 45, below its reorder level of 60.
+var mainQuantity = map[string]int{"Warfarin 5mg": 30}
+
 // genericName turns "Paracetamol 500mg" into "paracetamol".
 func genericName(name string) string {
 	return strings.ToLower(strings.Fields(name)[0])
@@ -221,6 +225,9 @@ func seedBatches(ctx context.Context, db *mongo.Database, drugs map[string]bson.
 		}
 		if d.unit == "inhaler" {
 			main.InitialQuantity, main.Quantity = 40, 40
+		}
+		if q, ok := mainQuantity[d.name]; ok {
+			main.InitialQuantity, main.Quantity = q, q
 		}
 		if err := upsert(ctx, db, models.ColBatches, bson.M{"drug_id": main.DrugID, "batch_no": main.BatchNo}, main); err != nil {
 			return err
