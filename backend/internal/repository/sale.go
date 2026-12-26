@@ -87,11 +87,6 @@ func (r *SaleRepository) InsertSale(ctx context.Context, s *models.Sale) error {
 	return nil
 }
 
-func (r *SaleRepository) PrescriptionExists(ctx context.Context, id bson.ObjectID) (bool, error) {
-	n, err := r.prescriptions.CountDocuments(ctx, bson.M{"_id": id}, options.Count().SetLimit(1))
-	return n > 0, err
-}
-
 // SaleFilter narrows the sales list. Empty fields are ignored.
 type SaleFilter struct {
 	From      *time.Time // created_at >= From

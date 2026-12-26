@@ -47,11 +47,14 @@ func main() {
 	supplierRepo := repository.NewSupplierRepository(db)
 	supplierHandler := handler.NewSupplierHandler(service.NewSupplierService(supplierRepo))
 	drugRepo := repository.NewDrugRepository(db)
+	patientRepo := repository.NewPatientRepository(db)
 	orderHandler := handler.NewPurchaseOrderHandler(service.NewPurchaseOrderService(
 		repository.NewPurchaseOrderRepository(db), supplierRepo, drugRepo))
 	drugHandler := handler.NewDrugHandler(service.NewDrugService(drugRepo))
 	saleHandler := handler.NewSaleHandler(service.NewSaleService(repository.NewSaleRepository(db), drugRepo, userRepo))
-	patientHandler := handler.NewPatientHandler(service.NewPatientService(repository.NewPatientRepository(db)))
+	patientHandler := handler.NewPatientHandler(service.NewPatientService(patientRepo))
+	rxHandler := handler.NewPrescriptionHandler(service.NewPrescriptionService(
+		repository.NewPrescriptionRepository(db), patientRepo, drugRepo, userRepo, service.NoInteractionChecker{}))
 	stockHandler := handler.NewStockHandler(service.NewStockService(repository.NewStockRepository(db)))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
@@ -100,6 +103,13 @@ func main() {
 	sales.POST("", middleware.RequireRole(models.RolePharmacist, models.RoleCashier), saleHandler.Create)
 	sales.GET("", saleHandler.List)
 	sales.GET("/:id", saleHandler.Get)
+
+	// Prescriptions: admin can view, pharmacist can create and cancel. Cashiers have no access.
+	rx := r.Group("/prescriptions", middleware.Authenticate(authService), adminOrPharmacist)
+	rx.GET("", rxHandler.List)
+	rx.GET("/:id", rxHandler.Get)
+	rx.POST("", middleware.RequireRole(models.RolePharmacist), rxHandler.Create)
+	rx.POST("/:id/cancel", middleware.RequireRole(models.RolePharmacist), rxHandler.Cancel)
 
 	// Patients: admin can view, pharmacist can also register and edit. Cashiers have no access.
 	patients := r.Group("/patients", middleware.Authenticate(authService), adminOrPharmacist)

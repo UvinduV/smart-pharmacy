@@ -63,4 +63,47 @@ type Prescription struct {
 	Status     PrescriptionStatus `bson:"status" json:"status"`
 	CreatedBy  bson.ObjectID      `bson:"created_by" json:"created_by"`
 	CreatedAt  time.Time          `bson:"created_at" json:"created_at"`
+	// DispensedAt is set when a sale is made against the prescription.
+	DispensedAt *time.Time `bson:"dispensed_at,omitempty" json:"dispensed_at,omitempty"`
+}
+
+type PrescriptionPatient struct {
+	ID    bson.ObjectID `json:"id"`
+	Name  string        `json:"name"`
+	Phone string        `json:"phone"`
+}
+
+type PrescriptionItemView struct {
+	DrugID      bson.ObjectID `json:"drug_id"`
+	DrugName    string        `json:"drug_name"`
+	GenericName string        `json:"generic_name"`
+	Dose        string        `json:"dose"`
+	Frequency   string        `json:"frequency"`
+	Duration    string        `json:"duration"`
+}
+
+// PrescriptionView is a prescription with names filled in.
+type PrescriptionView struct {
+	ID          bson.ObjectID          `json:"id"`
+	Patient     PrescriptionPatient    `json:"patient"`
+	DoctorName  string                 `json:"doctor_name"`
+	Items       []PrescriptionItemView `json:"items"`
+	Warnings    []Warning              `json:"warnings"`
+	Status      PrescriptionStatus     `json:"status"`
+	CreatedBy   SaleCashier            `json:"created_by"` // id and name of the pharmacist
+	CreatedAt   time.Time              `json:"created_at"`
+	DispensedAt *time.Time             `json:"dispensed_at,omitempty"`
+}
+
+// PrescriptionSummary is one row of the prescription list (no items).
+type PrescriptionSummary struct {
+	ID           bson.ObjectID      `bson:"_id" json:"id"`
+	PatientID    bson.ObjectID      `bson:"patient_id" json:"patient_id"`
+	PatientName  string             `bson:"patient_name" json:"patient_name"`
+	DoctorName   string             `bson:"doctor_name" json:"doctor_name"`
+	ItemCount    int                `bson:"item_count" json:"item_count"`
+	WarningCount int                `bson:"warning_count" json:"warning_count"`
+	HasSevere    bool               `bson:"has_severe" json:"has_severe"` // at least one severe interaction warning
+	Status       PrescriptionStatus `bson:"status" json:"status"`
+	CreatedAt    time.Time          `bson:"created_at" json:"created_at"`
 }

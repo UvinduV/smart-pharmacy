@@ -57,7 +57,8 @@ type saleLine struct {
 //  1. For each drug, take the batches that have stock and have not expired, earliest expiry first (FEFO).
 //  2. Take stock from the first batch, then the next, until the quantity is covered. Each batch is
 //     reduced with a conditional update (quantity >= amount), so stock can never go negative.
-//  3. Save the sale with the batches used and the next invoice number.
+//  3. If the sale is for a prescription, mark that prescription dispensed (only a pending one can be).
+//  4. Save the sale with the batches used and the next invoice number.
 //
 // If anything fails (not enough stock, a batch changed, a database error) the whole sale is rolled
 // back: no stock is taken and no invoice number is used.
@@ -100,12 +101,15 @@ func (s *SaleService) create(ctx context.Context, cashier *models.User, in Creat
 		if err != nil {
 			return nil, &ValidationError{"prescription_id is not a valid id"}
 		}
-		ok, err := s.sales.PrescriptionExists(ctx, id)
+		status, err := s.sales.PrescriptionStatus(ctx, id)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, &ValidationError{"prescription_id does not match any prescription"}
+		}
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			return nil, &ValidationError{"prescription_id does not match any prescription"}
+		if status != models.RxPending {
+			return nil, ErrPrescriptionNotPending
 		}
 		rxID = &id
 	}
@@ -123,6 +127,18 @@ func (s *SaleService) create(ctx context.Context, cashier *models.User, in Creat
 // sell runs inside the transaction. It may run more than once, so it builds a fresh sale each time.
 func (s *SaleService) sell(ctx context.Context, cashier *models.User, lines []saleLine, drugs map[bson.ObjectID]models.Drug, rxID *bson.ObjectID, now time.Time) (*models.Sale, error) {
 	sale := &models.Sale{CashierID: cashier.ID, PrescriptionID: rxID, CreatedAt: now, Items: []models.SaleItem{}}
+
+	// A prescription can be dispensed once. This is part of the transaction: if the sale fails
+	// later, the prescription goes back to pending; if two sales race for it, only one wins.
+	if rxID != nil {
+		ok, err := s.sales.MarkDispensed(ctx, *rxID, now)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrPrescriptionNotPending
+		}
+	}
 
 	for _, l := range lines {
 		batches, err := s.sales.FindSellableBatches(ctx, l.drugID, now)

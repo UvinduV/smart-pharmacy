@@ -88,6 +88,8 @@ func (h *SaleHandler) fail(c *gin.Context, err error) {
 		BadRequest(c, verr.Message)
 	case errors.As(err, &short):
 		Fail(c, http.StatusConflict, "insufficient_stock", short.Error())
+	case errors.Is(err, service.ErrPrescriptionNotPending):
+		Conflict(c, err.Error())
 	case errors.Is(err, service.ErrStockChanged):
 		Fail(c, http.StatusConflict, "stock_changed", err.Error())
 	case errors.Is(err, repository.ErrNotFound):
