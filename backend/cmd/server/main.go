@@ -51,6 +51,7 @@ func main() {
 		repository.NewPurchaseOrderRepository(db), supplierRepo, drugRepo))
 	drugHandler := handler.NewDrugHandler(service.NewDrugService(drugRepo))
 	saleHandler := handler.NewSaleHandler(service.NewSaleService(repository.NewSaleRepository(db), drugRepo, userRepo))
+	patientHandler := handler.NewPatientHandler(service.NewPatientService(repository.NewPatientRepository(db)))
 	stockHandler := handler.NewStockHandler(service.NewStockService(repository.NewStockRepository(db)))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
@@ -99,6 +100,13 @@ func main() {
 	sales.POST("", middleware.RequireRole(models.RolePharmacist, models.RoleCashier), saleHandler.Create)
 	sales.GET("", saleHandler.List)
 	sales.GET("/:id", saleHandler.Get)
+
+	// Patients: admin can view, pharmacist can also register and edit. Cashiers have no access.
+	patients := r.Group("/patients", middleware.Authenticate(authService), adminOrPharmacist)
+	patients.GET("", patientHandler.List)
+	patients.GET("/:id", patientHandler.Get)
+	patients.POST("", middleware.RequireRole(models.RolePharmacist), patientHandler.Create)
+	patients.PUT("/:id", middleware.RequireRole(models.RolePharmacist), patientHandler.Update)
 
 	// Purchase orders: admin and pharmacist only.
 	orders := r.Group("/purchase-orders", middleware.Authenticate(authService), adminOrPharmacist)
