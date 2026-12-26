@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -16,11 +18,17 @@ type OrderFilter struct {
 }
 
 type PurchaseOrderRepository struct {
-	col *mongo.Collection
+	client  *mongo.Client
+	col     *mongo.Collection
+	batches *mongo.Collection
 }
 
 func NewPurchaseOrderRepository(db *mongo.Database) *PurchaseOrderRepository {
-	return &PurchaseOrderRepository{col: db.Collection(models.ColPurchaseOrders)}
+	return &PurchaseOrderRepository{
+		client:  db.Client(),
+		col:     db.Collection(models.ColPurchaseOrders),
+		batches: db.Collection(models.ColBatches),
+	}
 }
 
 func (r *PurchaseOrderRepository) Insert(ctx context.Context, po *models.PurchaseOrder) error {
@@ -90,4 +98,81 @@ func (r *PurchaseOrderRepository) List(ctx context.Context, f OrderFilter, skip,
 		}
 	}
 	return rows, total, nil
+}
+
+var (
+	// ErrAlreadyReceived is returned when the order is no longer in the "ordered" state.
+	ErrAlreadyReceived = errors.New("purchase order is already received")
+)
+
+// ExpiryMismatchError means a batch with this number already exists with a different expiry date.
+type ExpiryMismatchError struct{ BatchNo string }
+
+func (e *ExpiryMismatchError) Error() string {
+	return "batch " + e.BatchNo + " already exists with a different expiry date"
+}
+
+// Receive marks the order received and adds its stock, all in ONE transaction:
+// if anything fails, the order stays "ordered" and no batch is created or changed.
+//
+// For each item: if the drug already has a batch with the same batch number (and the same
+// expiry date) the quantity is added to it, otherwise a new batch is created.
+func (r *PurchaseOrderRepository) Receive(ctx context.Context, po *models.PurchaseOrder, items []models.POItem, now time.Time) ([]models.BatchReceipt, error) {
+	session, err := r.client.StartSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.EndSession(ctx)
+
+	result, err := session.WithTransaction(ctx, func(ctx context.Context) (any, error) {
+		// Only an order that is still "ordered" can be received. This also stops two people
+		// receiving the same order at the same moment.
+		res, err := r.col.UpdateOne(ctx,
+			bson.M{"_id": po.ID, "status": models.POOrdered},
+			bson.M{"$set": bson.M{"status": models.POReceived, "received_at": now, "items": items}})
+		if err != nil {
+			return nil, err
+		}
+		if res.MatchedCount == 0 {
+			return nil, ErrAlreadyReceived
+		}
+
+		receipts := make([]models.BatchReceipt, 0, len(items))
+		for _, it := range items {
+			var existing models.Batch
+			err := r.batches.FindOne(ctx, bson.M{"drug_id": it.DrugID, "batch_no": it.BatchNo}).Decode(&existing)
+			switch {
+			case err == nil:
+				if !existing.ExpiryDate.Equal(*it.ExpiryDate) {
+					return nil, &ExpiryMismatchError{BatchNo: it.BatchNo}
+				}
+				if _, err := r.batches.UpdateOne(ctx, bson.M{"_id": existing.ID},
+					bson.M{"$inc": bson.M{"quantity": it.Quantity, "initial_quantity": it.Quantity}}); err != nil {
+					return nil, err
+				}
+				receipts = append(receipts, models.BatchReceipt{
+					BatchID: existing.ID, DrugID: it.DrugID, BatchNo: it.BatchNo, QuantityAdded: it.Quantity, Merged: true})
+			case errors.Is(err, mongo.ErrNoDocuments):
+				b := models.Batch{
+					DrugID: it.DrugID, BatchNo: it.BatchNo,
+					InitialQuantity: it.Quantity, Quantity: it.Quantity,
+					CostPrice: it.CostPrice, SellPrice: it.SellPrice,
+					ExpiryDate: *it.ExpiryDate, SupplierID: po.SupplierID, ReceivedAt: now,
+				}
+				ins, err := r.batches.InsertOne(ctx, b)
+				if err != nil {
+					return nil, err
+				}
+				receipts = append(receipts, models.BatchReceipt{
+					BatchID: ins.InsertedID.(bson.ObjectID), DrugID: it.DrugID, BatchNo: it.BatchNo, QuantityAdded: it.Quantity})
+			default:
+				return nil, err
+			}
+		}
+		return receipts, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.([]models.BatchReceipt), nil
 }

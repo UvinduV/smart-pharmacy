@@ -98,6 +98,7 @@ func main() {
 	orders.POST("", orderHandler.Create)
 	orders.GET("", orderHandler.List)
 	orders.GET("/:id", orderHandler.Get)
+	orders.POST("/:id/receive", orderHandler.Receive)
 
 	log.Printf("API listening on :%s", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {

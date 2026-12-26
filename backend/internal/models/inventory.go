@@ -100,3 +100,13 @@ type PurchaseOrderSummary struct {
 	CreatedAt    time.Time     `bson:"created_at" json:"created_at"`
 	ReceivedAt   *time.Time    `bson:"received_at" json:"received_at,omitempty"`
 }
+
+// BatchReceipt says what receiving a purchase order did for one item.
+type BatchReceipt struct {
+	BatchID       bson.ObjectID `json:"batch_id"`
+	DrugID        bson.ObjectID `json:"drug_id"`
+	DrugName      string        `json:"drug_name"`
+	BatchNo       string        `json:"batch_no"`
+	QuantityAdded int           `json:"quantity_added"`
+	Merged        bool          `json:"merged"` // true when the batch already existed and the stock was added to it
+}

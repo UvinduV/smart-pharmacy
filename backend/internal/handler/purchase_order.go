@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"log"
 
 	"github.com/gin-gonic/gin"
@@ -89,11 +90,45 @@ func (h *PurchaseOrderHandler) Get(c *gin.Context) {
 	OK(c, gin.H{"order": po})
 }
 
+type receiveRequest struct {
+	Items []struct {
+		DrugID     string `json:"drug_id"`
+		BatchNo    string `json:"batch_no"`
+		ExpiryDate string `json:"expiry_date"` // YYYY-MM-DD
+	} `json:"items"`
+}
+
+// Receive: POST /purchase-orders/:id/receive
+// The body is optional. Use it to give the batch number and expiry date for items that do not have them yet.
+func (h *PurchaseOrderHandler) Receive(c *gin.Context) {
+	id, ok := idParam(c, "id")
+	if !ok {
+		return
+	}
+	var req receiveRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		BadRequest(c, "invalid request body")
+		return
+	}
+	overrides := make([]service.ReceiveItemInput, 0, len(req.Items))
+	for _, it := range req.Items {
+		overrides = append(overrides, service.ReceiveItemInput{DrugID: it.DrugID, BatchNo: it.BatchNo, ExpiryDate: it.ExpiryDate})
+	}
+	res, err := h.orders.Receive(c.Request.Context(), id, overrides)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	OK(c, res)
+}
+
 func (h *PurchaseOrderHandler) fail(c *gin.Context, err error) {
 	var verr *service.ValidationError
 	switch {
 	case errors.As(err, &verr):
 		BadRequest(c, verr.Message)
+	case errors.Is(err, service.ErrOrderAlreadyReceived):
+		Conflict(c, err.Error())
 	case errors.Is(err, repository.ErrNotFound):
 		NotFound(c, "purchase order not found")
 	default:

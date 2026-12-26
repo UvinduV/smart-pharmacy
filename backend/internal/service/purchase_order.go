@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"pharmacy/internal/models"
 	"pharmacy/internal/repository"
 )
 
 const maxOrderItems = 100
+
+var ErrOrderAlreadyReceived = errors.New("this purchase order has already been received")
 
 type PurchaseOrderService struct {
 	orders    *repository.PurchaseOrderRepository
@@ -215,3 +219,123 @@ func validOrderLine(in OrderItemInput, now time.Time) (models.POItem, error) {
 	}
 	return item, nil
 }
+
+// ---------- receiving ----------
+
+// ReceiveItemInput supplies the batch number and/or expiry date for one order line.
+// Values given here replace the ones saved on the order.
+type ReceiveItemInput struct {
+	DrugID     string
+	BatchNo    string
+	ExpiryDate string // YYYY-MM-DD
+}
+
+type ReceiveResult struct {
+	Order    *models.PurchaseOrderView `json:"order"`
+	Received []models.BatchReceipt     `json:"received"`
+}
+
+// Receive adds the order's goods to stock. Every line needs a batch number and an expiry date,
+// either saved on the order or given in the overrides.
+func (s *PurchaseOrderService) Receive(ctx context.Context, id bson.ObjectID, overrides []ReceiveItemInput) (*ReceiveResult, error) {
+	po, err := s.orders.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if po.Status != models.POOrdered {
+		return nil, ErrOrderAlreadyReceived
+	}
+
+	ids := make([]bson.ObjectID, len(po.Items))
+	for i, it := range po.Items {
+		ids[i] = it.DrugID
+	}
+	drugs, err := s.drugs.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	items, err := applyReceiveOverrides(po.Items, overrides, drugs, now)
+	if err != nil {
+		return nil, err
+	}
+
+	receipts, err := s.orders.Receive(ctx, po, items, now)
+	var mismatch *repository.ExpiryMismatchError
+	switch {
+	case errors.Is(err, repository.ErrAlreadyReceived):
+		return nil, ErrOrderAlreadyReceived
+	case errors.As(err, &mismatch):
+		return nil, &ValidationError{mismatch.Error()}
+	case mongoIsDuplicate(err):
+		return nil, &ValidationError{"another delivery just created one of these batches; try receiving again"}
+	case err != nil:
+		return nil, err
+	}
+	for i := range receipts {
+		receipts[i].DrugName = drugs[receipts[i].DrugID].Name
+	}
+
+	view, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &ReceiveResult{Order: view, Received: receipts}, nil
+}
+
+// applyReceiveOverrides merges the batch numbers and expiry dates given at receiving into the
+// order lines, and checks that every line ends up complete. It does not change the input.
+func applyReceiveOverrides(items []models.POItem, overrides []ReceiveItemInput, drugs map[bson.ObjectID]models.Drug, now time.Time) ([]models.POItem, error) {
+	byDrug := map[bson.ObjectID]ReceiveItemInput{}
+	onOrder := map[bson.ObjectID]bool{}
+	for _, it := range items {
+		onOrder[it.DrugID] = true
+	}
+	for _, o := range overrides {
+		id, err := bson.ObjectIDFromHex(o.DrugID)
+		if err != nil {
+			return nil, &ValidationError{"drug_id " + strconv.Quote(o.DrugID) + " is not a valid id"}
+		}
+		if !onOrder[id] {
+			return nil, &ValidationError{"drug_id " + o.DrugID + " is not on this order"}
+		}
+		if _, dup := byDrug[id]; dup {
+			return nil, &ValidationError{"drug_id " + o.DrugID + " is given twice"}
+		}
+		byDrug[id] = o
+	}
+
+	out := make([]models.POItem, len(items))
+	copy(out, items)
+	for i := range out {
+		name := drugs[out[i].DrugID].Name
+		if o, ok := byDrug[out[i].DrugID]; ok {
+			if v := strings.TrimSpace(o.BatchNo); v != "" {
+				if len(v) > 50 {
+					return nil, &ValidationError{name + ": batch_no is too long (max 50 characters)"}
+				}
+				out[i].BatchNo = v
+			}
+			if strings.TrimSpace(o.ExpiryDate) != "" {
+				exp, err := validExpiry(o.ExpiryDate, now)
+				if err != nil {
+					return nil, &ValidationError{name + ": " + err.Error()}
+				}
+				out[i].ExpiryDate = &exp
+			}
+		}
+		if out[i].BatchNo == "" {
+			return nil, &ValidationError{name + ": batch_no is required to receive this item"}
+		}
+		if out[i].ExpiryDate == nil {
+			return nil, &ValidationError{name + ": expiry_date is required to receive this item"}
+		}
+		if !out[i].ExpiryDate.After(now) {
+			return nil, &ValidationError{name + ": expiry_date has passed; give a new expiry_date"}
+		}
+	}
+	return out, nil
+}
+
+func mongoIsDuplicate(err error) bool { return err != nil && mongo.IsDuplicateKeyError(err) }
