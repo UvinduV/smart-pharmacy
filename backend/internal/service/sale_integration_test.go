@@ -46,7 +46,7 @@ func newEnv(t *testing.T) *env {
 	})
 	e := &env{
 		t: t, db: db,
-		sales:   service.NewSaleService(repository.NewSaleRepository(db), repository.NewDrugRepository(db)),
+		sales:   service.NewSaleService(repository.NewSaleRepository(db), repository.NewDrugRepository(db), repository.NewUserRepository(db)),
 		cashier: &models.User{ID: bson.NewObjectID(), Role: models.RoleCashier, Active: true},
 	}
 	// the invoice counter, as the seed program creates it
@@ -105,7 +105,7 @@ func (e *env) counter() int64 {
 	return c.Seq
 }
 
-func (e *env) sell(items ...service.SaleLineInput) (*models.Sale, error) {
+func (e *env) sell(items ...service.SaleLineInput) (*models.SaleView, error) {
 	return e.sales.Create(context.Background(), e.cashier, service.CreateSaleInput{Items: items})
 }
 
@@ -122,7 +122,7 @@ func TestSaleTakesStockAndNumbersInvoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s1.InvoiceNo != "INV-000001" || s1.Total != 2500 || s1.CashierID != e.cashier.ID {
+	if s1.InvoiceNo != "INV-000001" || s1.Total != 2500 || s1.Cashier.ID != e.cashier.ID {
 		t.Errorf("unexpected sale: %+v", s1)
 	}
 	if len(s1.Items) != 1 || s1.Items[0].Quantity != 10 || s1.Items[0].Batches[0].BatchID != b {

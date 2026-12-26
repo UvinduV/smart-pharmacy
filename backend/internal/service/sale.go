@@ -30,10 +30,11 @@ func (e *InsufficientStockError) Error() string {
 type SaleService struct {
 	sales *repository.SaleRepository
 	drugs *repository.DrugRepository
+	users *repository.UserRepository
 }
 
-func NewSaleService(sales *repository.SaleRepository, drugs *repository.DrugRepository) *SaleService {
-	return &SaleService{sales: sales, drugs: drugs}
+func NewSaleService(sales *repository.SaleRepository, drugs *repository.DrugRepository, users *repository.UserRepository) *SaleService {
+	return &SaleService{sales: sales, drugs: drugs, users: users}
 }
 
 type SaleLineInput struct {
@@ -60,7 +61,16 @@ type saleLine struct {
 //
 // If anything fails (not enough stock, a batch changed, a database error) the whole sale is rolled
 // back: no stock is taken and no invoice number is used.
-func (s *SaleService) Create(ctx context.Context, cashier *models.User, in CreateSaleInput) (*models.Sale, error) {
+func (s *SaleService) Create(ctx context.Context, cashier *models.User, in CreateSaleInput) (*models.SaleView, error) {
+	sale, err := s.create(ctx, cashier, in)
+	if err != nil {
+		return nil, err
+	}
+	return s.view(ctx, sale, cashier.Name)
+}
+
+// create is the transaction part of Create and returns the plain sale.
+func (s *SaleService) create(ctx context.Context, cashier *models.User, in CreateSaleInput) (*models.Sale, error) {
 	lines, err := mergeSaleLines(in.Items)
 	if err != nil {
 		return nil, err
@@ -219,4 +229,129 @@ func mergeSaleLines(in []SaleLineInput) ([]saleLine, error) {
 		lines = append(lines, saleLine{drugID: id, quantity: l.Quantity})
 	}
 	return lines, nil
+}
+
+// ---------- reading sales ----------
+
+type ListSalesInput struct {
+	From      string // YYYY-MM-DD, first day included
+	To        string // YYYY-MM-DD, last day included
+	CashierID string
+	Page      int
+	Limit     int
+}
+
+type SalePage struct {
+	Sales []models.SaleSummary `json:"sales"`
+	Page  int                  `json:"page"`
+	Limit int                  `json:"limit"`
+	Total int64                `json:"total"`
+}
+
+// canSee reports whether the user may read this sale. A cashier sees only their own sales.
+func canSee(actor *models.User, cashierID bson.ObjectID) bool {
+	return actor.Role != models.RoleCashier || actor.ID == cashierID
+}
+
+// Get returns one sale as an invoice. A cashier asking for someone else's sale gets "not found".
+func (s *SaleService) Get(ctx context.Context, actor *models.User, id bson.ObjectID) (*models.SaleView, error) {
+	sale, err := s.sales.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !canSee(actor, sale.CashierID) {
+		return nil, repository.ErrNotFound
+	}
+	name := actor.Name
+	if sale.CashierID != actor.ID {
+		if u, err := s.users.FindByID(ctx, sale.CashierID); err == nil {
+			name = u.Name
+		} else if errors.Is(err, repository.ErrNotFound) {
+			name = ""
+		} else {
+			return nil, err
+		}
+	}
+	return s.view(ctx, sale, name)
+}
+
+// List returns one page of sales, newest first. A cashier only ever gets their own sales.
+func (s *SaleService) List(ctx context.Context, actor *models.User, in ListSalesInput) (*SalePage, error) {
+	var f repository.SaleFilter
+	if in.From != "" {
+		t, err := time.Parse(dateLayout, in.From)
+		if err != nil {
+			return nil, &ValidationError{"from must be a date like 2026-12-31"}
+		}
+		f.From = &t
+	}
+	if in.To != "" {
+		t, err := time.Parse(dateLayout, in.To)
+		if err != nil {
+			return nil, &ValidationError{"to must be a date like 2026-12-31"}
+		}
+		end := t.AddDate(0, 0, 1) // include the whole last day
+		f.To = &end
+	}
+	if f.From != nil && f.To != nil && !f.From.Before(*f.To) {
+		return nil, &ValidationError{"from must not be after to"}
+	}
+	switch {
+	case actor.Role == models.RoleCashier:
+		f.CashierID = &actor.ID // cashiers cannot look at other people's sales
+	case in.CashierID != "":
+		id, err := bson.ObjectIDFromHex(in.CashierID)
+		if err != nil {
+			return nil, &ValidationError{"cashier_id is not a valid id"}
+		}
+		f.CashierID = &id
+	}
+
+	page, limit := normalizePaging(in.Page, in.Limit)
+	rows, total, err := s.sales.List(ctx, f, int64(page-1)*int64(limit), int64(limit))
+	if err != nil {
+		return nil, err
+	}
+	return &SalePage{Sales: rows, Page: page, Limit: limit, Total: total}, nil
+}
+
+// view fills in drug names, units, batch numbers and the cashier name.
+func (s *SaleService) view(ctx context.Context, sale *models.Sale, cashierName string) (*models.SaleView, error) {
+	drugIDs := make([]bson.ObjectID, 0, len(sale.Items))
+	var batchIDs []bson.ObjectID
+	for _, it := range sale.Items {
+		drugIDs = append(drugIDs, it.DrugID)
+		for _, b := range it.Batches {
+			batchIDs = append(batchIDs, b.BatchID)
+		}
+	}
+	drugs, err := s.drugs.FindByIDs(ctx, drugIDs)
+	if err != nil {
+		return nil, err
+	}
+	batches, err := s.sales.FindBatchesByIDs(ctx, batchIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	v := &models.SaleView{
+		ID: sale.ID, InvoiceNo: sale.InvoiceNo, CreatedAt: sale.CreatedAt,
+		Cashier: models.SaleCashier{ID: sale.CashierID, Name: cashierName},
+		Items:   make([]models.SaleItemView, len(sale.Items)),
+		Total:   sale.Total, PrescriptionID: sale.PrescriptionID,
+	}
+	for i, it := range sale.Items {
+		d := drugs[it.DrugID]
+		iv := models.SaleItemView{
+			DrugID: it.DrugID, DrugName: d.Name, Unit: d.Unit, Quantity: it.Quantity,
+			UnitPrice: it.UnitPrice, LineTotal: int64(it.Quantity) * it.UnitPrice,
+			Batches: make([]models.BatchUseView, len(it.Batches)),
+		}
+		for j, bu := range it.Batches {
+			b := batches[bu.BatchID]
+			iv.Batches[j] = models.BatchUseView{BatchID: bu.BatchID, BatchNo: b.BatchNo, ExpiryDate: b.ExpiryDate, Quantity: bu.Quantity}
+		}
+		v.Items[i] = iv
+	}
+	return v, nil
 }

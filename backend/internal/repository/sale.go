@@ -91,3 +91,94 @@ func (r *SaleRepository) PrescriptionExists(ctx context.Context, id bson.ObjectI
 	n, err := r.prescriptions.CountDocuments(ctx, bson.M{"_id": id}, options.Count().SetLimit(1))
 	return n > 0, err
 }
+
+// SaleFilter narrows the sales list. Empty fields are ignored.
+type SaleFilter struct {
+	From      *time.Time // created_at >= From
+	To        *time.Time // created_at < To
+	CashierID *bson.ObjectID
+}
+
+func (r *SaleRepository) FindByID(ctx context.Context, id bson.ObjectID) (*models.Sale, error) {
+	var s models.Sale
+	if err := r.sales.FindOne(ctx, bson.M{"_id": id}).Decode(&s); err != nil {
+		return nil, notFoundOr(err)
+	}
+	return &s, nil
+}
+
+// FindBatchesByIDs loads several batches in one query, keyed by id.
+func (r *SaleRepository) FindBatchesByIDs(ctx context.Context, ids []bson.ObjectID) (map[bson.ObjectID]models.Batch, error) {
+	cur, err := r.batches.Find(ctx, bson.M{"_id": bson.M{"$in": ids}})
+	if err != nil {
+		return nil, err
+	}
+	var list []models.Batch
+	if err := cur.All(ctx, &list); err != nil {
+		return nil, err
+	}
+	out := make(map[bson.ObjectID]models.Batch, len(list))
+	for _, b := range list {
+		out[b.ID] = b
+	}
+	return out, nil
+}
+
+// List returns one page of sales, newest first, with the cashier name and units sold, plus the total count.
+func (r *SaleRepository) List(ctx context.Context, f SaleFilter, skip, limit int64) ([]models.SaleSummary, int64, error) {
+	match := bson.M{}
+	if f.From != nil || f.To != nil {
+		rng := bson.M{}
+		if f.From != nil {
+			rng["$gte"] = *f.From
+		}
+		if f.To != nil {
+			rng["$lt"] = *f.To
+		}
+		match["created_at"] = rng
+	}
+	if f.CashierID != nil {
+		match["cashier_id"] = *f.CashierID
+	}
+
+	pipeline := bson.A{
+		bson.M{"$match": match},
+		bson.M{"$sort": bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}},
+		bson.M{"$facet": bson.M{
+			"items": bson.A{
+				bson.M{"$skip": skip},
+				bson.M{"$limit": limit},
+				bson.M{"$lookup": bson.M{"from": models.ColUsers, "localField": "cashier_id", "foreignField": "_id", "as": "u"}},
+				bson.M{"$addFields": bson.M{
+					"cashier_name": bson.M{"$ifNull": bson.A{bson.M{"$first": "$u.name"}, ""}},
+					"units":        bson.M{"$sum": "$items.quantity"},
+				}},
+				bson.M{"$project": bson.M{"items": 0, "u": 0}},
+			},
+			"total": bson.A{bson.M{"$count": "n"}},
+		}},
+	}
+	cur, err := r.sales.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, 0, err
+	}
+	var out []struct {
+		Items []models.SaleSummary `bson:"items"`
+		Total []struct {
+			N int64 `bson:"n"`
+		} `bson:"total"`
+	}
+	if err := cur.All(ctx, &out); err != nil {
+		return nil, 0, err
+	}
+	rows, total := []models.SaleSummary{}, int64(0)
+	if len(out) > 0 {
+		if out[0].Items != nil {
+			rows = out[0].Items
+		}
+		if len(out[0].Total) > 0 {
+			total = out[0].Total[0].N
+		}
+	}
+	return rows, total, nil
+}
