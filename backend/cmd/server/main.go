@@ -61,6 +61,9 @@ func main() {
 	alertHandler := handler.NewAlertHandler(service.NewAlertService(alertRepo))
 	reportHandler := handler.NewReportHandler(service.NewReportService(
 		repository.NewReportRepository(db), repository.NewStockRepository(db), alertRepo))
+	dashboardHandler := handler.NewDashboardHandler(service.NewDashboardService(
+		service.NewReportService(repository.NewReportRepository(db), repository.NewStockRepository(db), alertRepo),
+		service.NewAlertService(alertRepo)))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
@@ -106,6 +109,9 @@ func main() {
 	reports.GET("/sales/daily", middleware.RequireRole(models.RoleAdmin), reportHandler.DailySales)
 	reports.GET("/low-stock", adminOrPharmacist, reportHandler.LowStock)
 	reports.GET("/expired", adminOrPharmacist, reportHandler.Expired)
+
+	// Owner dashboard: shows revenue, so admin only.
+	r.GET("/dashboard", middleware.Authenticate(authService), middleware.RequireRole(models.RoleAdmin), dashboardHandler.Get)
 
 	// Suppliers: admin and pharmacist only.
 	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)

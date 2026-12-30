@@ -94,3 +94,25 @@ type ExpiredReport struct {
 	Items       []ExpiryAlert `json:"items"`
 	AlertTotals
 }
+
+// Dashboard is the owner's overview: the cards, the sales trend and the short lists.
+type Dashboard struct {
+	GeneratedAt time.Time         `json:"generated_at"`
+	TimeZone    string            `json:"time_zone"`
+	Today       DaySales          `json:"today"`
+	Week        SalesTotals       `json:"last_7_days"`
+	SalesTrend  []DaySales        `json:"sales_trend"` // last 7 days, oldest first, today last
+	LowStock    DashboardLowStock `json:"low_stock"`
+	Expiring    DashboardExpiry   `json:"expiring_30_days"`
+	Expired     DashboardExpiry   `json:"expired"`
+}
+
+type DashboardLowStock struct {
+	Total int           `json:"total"`
+	Items []LowStockRow `json:"items"` // the emptiest few
+}
+
+type DashboardExpiry struct {
+	AlertTotals
+	Items []ExpiryAlert `json:"items"` // the first few (earliest expiry first)
+}
