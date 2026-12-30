@@ -44,3 +44,53 @@ type AlertTotals struct {
 	TotalUnits int   `json:"total_units"`
 	TotalValue int64 `json:"total_value"` // cents, at cost price
 }
+
+// ---------- reports ----------
+
+// DaySales is one day of the sales report.
+type DaySales struct {
+	Date    string `bson:"_id" json:"date"` // YYYY-MM-DD in the report's time zone
+	Sales   int    `bson:"sales" json:"sales"`
+	Units   int    `bson:"units" json:"units"`
+	Revenue int64  `bson:"revenue" json:"revenue"` // cents
+}
+
+type SalesTotals struct {
+	Sales       int   `json:"sales"`
+	Units       int   `json:"units"`
+	Revenue     int64 `json:"revenue"`      // cents
+	AverageSale int64 `json:"average_sale"` // cents, revenue / sales (0 when there were no sales)
+}
+
+type DailySalesReport struct {
+	From     string      `json:"from"`
+	To       string      `json:"to"`
+	TimeZone string      `json:"time_zone"`
+	Days     []DaySales  `json:"days"` // every day in the range, including days with no sales
+	Totals   SalesTotals `json:"totals"`
+}
+
+// LowStockRow is one drug at or below its reorder level.
+type LowStockRow struct {
+	DrugID       bson.ObjectID `json:"drug_id"`
+	Name         string        `json:"name"`
+	GenericName  string        `json:"generic_name"`
+	Category     string        `json:"category"`
+	Unit         string        `json:"unit"`
+	Available    int           `json:"available"`
+	Expired      int           `json:"expired"` // units stuck in expired batches, not counted as available
+	ReorderLevel int           `json:"reorder_level"`
+	Shortfall    int           `json:"shortfall"` // reorder_level - available (0 when exactly at the level)
+}
+
+type LowStockReport struct {
+	GeneratedAt time.Time     `json:"generated_at"`
+	Total       int           `json:"total"`
+	Items       []LowStockRow `json:"items"`
+}
+
+type ExpiredReport struct {
+	GeneratedAt time.Time     `json:"generated_at"`
+	Items       []ExpiryAlert `json:"items"`
+	AlertTotals
+}

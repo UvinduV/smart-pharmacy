@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	_ "time/tzdata" // time zone names (like Asia/Colombo) must work even on a minimal Docker image
 
 	"github.com/gin-gonic/gin"
 
@@ -56,7 +57,10 @@ func main() {
 	rxHandler := handler.NewPrescriptionHandler(service.NewPrescriptionService(
 		repository.NewPrescriptionRepository(db), patientRepo, drugRepo, userRepo, service.NoInteractionChecker{}))
 	stockHandler := handler.NewStockHandler(service.NewStockService(repository.NewStockRepository(db)))
-	alertHandler := handler.NewAlertHandler(service.NewAlertService(repository.NewAlertRepository(db)))
+	alertRepo := repository.NewAlertRepository(db)
+	alertHandler := handler.NewAlertHandler(service.NewAlertService(alertRepo))
+	reportHandler := handler.NewReportHandler(service.NewReportService(
+		repository.NewReportRepository(db), repository.NewStockRepository(db), alertRepo))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
@@ -96,6 +100,12 @@ func main() {
 	alerts := r.Group("/alerts", middleware.Authenticate(authService), adminOrPharmacist)
 	alerts.GET("/expiry", alertHandler.Expiring)
 	alerts.GET("/expired", alertHandler.Expired)
+
+	// Reports: admin sees all of them; the pharmacist ("limited") sees only the stock reports, not sales or revenue.
+	reports := r.Group("/reports", middleware.Authenticate(authService))
+	reports.GET("/sales/daily", middleware.RequireRole(models.RoleAdmin), reportHandler.DailySales)
+	reports.GET("/low-stock", adminOrPharmacist, reportHandler.LowStock)
+	reports.GET("/expired", adminOrPharmacist, reportHandler.Expired)
 
 	// Suppliers: admin and pharmacist only.
 	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)

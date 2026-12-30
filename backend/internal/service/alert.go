@@ -62,11 +62,7 @@ func (s *AlertService) list(ctx context.Context, w repository.ExpiryWindow, now 
 	if err != nil {
 		return nil, err
 	}
-	today := startOfDay(now)
-	for i := range rows {
-		rows[i].DaysLeft = daysBetween(today, rows[i].ExpiryDate)
-		rows[i].Value = int64(rows[i].Quantity) * rows[i].CostPrice
-	}
+	fillAlertFields(rows, now)
 	return &AlertPage{Alerts: rows, Page: page, Limit: limit, AlertTotals: totals}, nil
 }
 
@@ -78,4 +74,13 @@ func startOfDay(t time.Time) time.Time {
 // daysBetween counts calendar days from today to the expiry date (negative once it has passed).
 func daysBetween(today, expiry time.Time) int {
 	return int(startOfDay(expiry).Sub(today).Hours() / 24)
+}
+
+// fillAlertFields works out days_left and value for each row.
+func fillAlertFields(rows []models.ExpiryAlert, now time.Time) {
+	today := startOfDay(now)
+	for i := range rows {
+		rows[i].DaysLeft = daysBetween(today, rows[i].ExpiryDate)
+		rows[i].Value = int64(rows[i].Quantity) * rows[i].CostPrice
+	}
 }
