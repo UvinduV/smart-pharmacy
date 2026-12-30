@@ -56,6 +56,7 @@ func main() {
 	rxHandler := handler.NewPrescriptionHandler(service.NewPrescriptionService(
 		repository.NewPrescriptionRepository(db), patientRepo, drugRepo, userRepo, service.NoInteractionChecker{}))
 	stockHandler := handler.NewStockHandler(service.NewStockService(repository.NewStockRepository(db)))
+	alertHandler := handler.NewAlertHandler(service.NewAlertService(repository.NewAlertRepository(db)))
 	batchHandler := handler.NewBatchHandler(service.NewBatchService(repository.NewBatchRepository(db), drugRepo))
 
 	r.GET("/health", handler.NewHealthHandler(client).Check)
@@ -90,6 +91,11 @@ func main() {
 	stock := r.Group("/stock", middleware.Authenticate(authService))
 	stock.GET("", stockHandler.List)
 	stock.GET("/low", adminOrPharmacist, stockHandler.Low)
+
+	// Expiry alerts: admin and pharmacist only.
+	alerts := r.Group("/alerts", middleware.Authenticate(authService), adminOrPharmacist)
+	alerts.GET("/expiry", alertHandler.Expiring)
+	alerts.GET("/expired", alertHandler.Expired)
 
 	// Suppliers: admin and pharmacist only.
 	suppliers := r.Group("/suppliers", middleware.Authenticate(authService), adminOrPharmacist)

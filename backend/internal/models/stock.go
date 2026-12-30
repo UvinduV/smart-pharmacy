@@ -21,3 +21,26 @@ type StockItem struct {
 	NearestExpiry *time.Time    `bson:"nearest_expiry" json:"nearest_expiry"` // earliest expiry among sellable batches
 	Low           bool          `bson:"low" json:"low"`                       // available <= reorder_level
 }
+
+// ExpiryAlert is one batch that has expired or is about to. Only batches that still have stock are listed.
+type ExpiryAlert struct {
+	BatchID     bson.ObjectID `bson:"_id" json:"batch_id"`
+	BatchNo     string        `bson:"batch_no" json:"batch_no"`
+	DrugID      bson.ObjectID `bson:"drug_id" json:"drug_id"`
+	DrugName    string        `bson:"drug_name" json:"drug_name"`
+	GenericName string        `bson:"generic_name" json:"generic_name"`
+	Unit        string        `bson:"unit" json:"unit"`
+	Quantity    int           `bson:"quantity" json:"quantity"`
+	CostPrice   int64         `bson:"cost_price" json:"cost_price"` // cents per unit
+	ExpiryDate  time.Time     `bson:"expiry_date" json:"expiry_date"`
+	// Filled in by the service, not stored:
+	DaysLeft int   `bson:"-" json:"days_left"` // calendar days until the expiry date; 0 or less means expired
+	Value    int64 `bson:"-" json:"value"`     // quantity x cost_price, in cents
+}
+
+// AlertTotals covers every matching batch, not only the page that was returned.
+type AlertTotals struct {
+	Total      int   `json:"total"`
+	TotalUnits int   `json:"total_units"`
+	TotalValue int64 `json:"total_value"` // cents, at cost price
+}
